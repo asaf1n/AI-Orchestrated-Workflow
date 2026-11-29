@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -224,8 +225,150 @@ class BridgeTests(unittest.TestCase):
         listed = self.bridge.list_sessions()
         self.assertGreaterEqual(len(listed["sessions"]), 4)
 
-        canceled = self.bridge.cancel_run(session="recovered")
+        noop_cancel = self.bridge.cancel_run(session="recovered")
+        self.assertEqual(noop_cancel["status"], "SUCCESS")
+        self.assertFalse(noop_cancel["killed_agy"])
+        self.assertFalse(noop_cancel["killed_worker"])
+
+    def test_cancel_run_final_crashed_and_live(self):
+        # 1. Finalized runs (SUCCESS, ERROR, CANCELED) with dead PIDs are untouched by cancel_run.
+        for final_status, exit_code in [("SUCCESS", 0), ("ERROR", 2), ("CANCELED", None)]:
+            with self.subTest(final_status=final_status):
+                run_id = f"20261129-054520-{final_status.lower()}"
+                sess = f"final-{final_status.lower()}"
+                run_dir = self.state_dir / "runs" / run_id
+                run_dir.mkdir(parents=True, exist_ok=True)
+                other_lock = self.bridge._workspace_lock_path(self.workspace)
+                other_lock.write_text(json.dumps({"run_id": "other-active-run"}), encoding="utf-8")
+
+                run_payload = {
+                    "run_id": run_id,
+                    "session": sess,
+                    "conversation_id": CONVERSATION,
+                    "workspace": str(self.workspace),
+                    "state_dir": str(self.state_dir),
+                    "lock_path": str(other_lock),
+                    "status": final_status,
+                    "exit_code": exit_code,
+                    "agy_pid": 99999999,
+                    "worker_pid": 99999998,
+                    "finished_at": "2026-11-29T05:45:25+00:00",
+                }
+                (run_dir / "run.json").write_text(json.dumps(run_payload), encoding="utf-8")
+                reg = self.bridge._load_sessions()
+                reg[sess] = {
+                    "conversation_id": CONVERSATION,
+                    "workspace": str(self.workspace),
+                    "last_run_id": run_id,
+                    "status": final_status,
+                    "exit_code": exit_code,
+                }
+                self.bridge._store_sessions(reg)
+
+                before_run = (run_dir / "run.json").read_text(encoding="utf-8")
+                before_sessions = (self.state_dir / "sessions.json").read_text(encoding="utf-8")
+
+                for kwargs in [{"session": sess}, {"run_id": run_id}]:
+                    res = self.bridge.cancel_run(**kwargs)
+                    self.assertEqual(res["status"], final_status)
+                    self.assertFalse(res["killed_agy"])
+                    self.assertFalse(res["killed_worker"])
+
+                self.assertEqual((run_dir / "run.json").read_text(encoding="utf-8"), before_run)
+                self.assertEqual((self.state_dir / "sessions.json").read_text(encoding="utf-8"), before_sessions)
+                self.assertTrue(other_lock.exists())
+                other_lock.unlink(missing_ok=True)
+
+        # 2. Dead process with status=RUNNING recovers from events.jsonl/stderr.log instead of CANCELED.
+        crash_run_id = "20261129-054521-crashed"
+        crash_sess = "crashed-running"
+        crash_dir = self.state_dir / "runs" / crash_run_id
+        crash_dir.mkdir(parents=True, exist_ok=True)
+        stale_lock = self.bridge._workspace_lock_path(self.workspace)
+        stale_lock.write_text(
+            json.dumps({"run_id": crash_run_id, "session": crash_sess, "workspace": str(self.workspace)}),
+            encoding="utf-8",
+        )
+        (crash_dir / "events.jsonl").write_text("\n".join(self.stream_lines()) + "\n", encoding="utf-8")
+        (crash_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": crash_run_id,
+                    "session": crash_sess,
+                    "workspace": str(self.workspace),
+                    "state_dir": str(self.state_dir),
+                    "lock_path": str(stale_lock),
+                    "status": "RUNNING",
+                    "agy_pid": 99999999,
+                    "worker_pid": 99999998,
+                }
+            ),
+            encoding="utf-8",
+        )
+        reg = self.bridge._load_sessions()
+        reg[crash_sess] = {
+            "conversation_id": None,
+            "workspace": str(self.workspace),
+            "last_run_id": crash_run_id,
+            "status": "RUNNING",
+            "exit_code": None,
+        }
+        self.bridge._store_sessions(reg)
+
+        recovered = self.bridge.cancel_run(session=crash_sess)
+        self.assertEqual(recovered["status"], "SUCCESS")
+        self.assertFalse(recovered["killed_agy"])
+        self.assertFalse(recovered["killed_worker"])
+        self.assertFalse(stale_lock.exists())
+        recovered_json = json.loads((crash_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(recovered_json["status"], "SUCCESS")
+        self.assertNotIn("cancel_requested", recovered_json)
+
+        # 3. Live process with status=RUNNING terminates process tree, clears lock, and sets CANCELED.
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(lambda: (proc.kill(), proc.wait(timeout=5)) if proc.poll() is None else proc.wait(timeout=5))
+        live_run_id = "20261129-054522-liverun"
+        live_sess = "live-running"
+        live_dir = self.state_dir / "runs" / live_run_id
+        live_dir.mkdir(parents=True, exist_ok=True)
+        live_lock = self.bridge._workspace_lock_path(self.workspace)
+        live_lock.write_text(
+            json.dumps({"run_id": live_run_id, "session": live_sess, "agy_pid": proc.pid}),
+            encoding="utf-8",
+        )
+        (live_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": live_run_id,
+                    "session": live_sess,
+                    "conversation_id": CONVERSATION,
+                    "workspace": str(self.workspace),
+                    "state_dir": str(self.state_dir),
+                    "lock_path": str(live_lock),
+                    "status": "RUNNING",
+                    "agy_pid": proc.pid,
+                    "worker_pid": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        reg = self.bridge._load_sessions()
+        reg[live_sess] = {
+            "conversation_id": CONVERSATION,
+            "workspace": str(self.workspace),
+            "last_run_id": live_run_id,
+            "status": "RUNNING",
+            "exit_code": None,
+        }
+        self.bridge._store_sessions(reg)
+
+        canceled = self.bridge.cancel_run(session=live_sess)
+        proc.wait(timeout=5)
         self.assertEqual(canceled["status"], "CANCELED")
+        self.assertTrue(canceled["killed_agy"])
+        self.assertFalse(canceled["killed_worker"])
+        self.assertFalse(live_lock.exists())
+        self.assertEqual(json.loads((live_dir / "run.json").read_text(encoding="utf-8"))["status"], "CANCELED")
 
     @unittest.skipIf(importlib.util.find_spec("mcp") is None, "mcp SDK is optional")
     def test_mcp_server_tools(self):

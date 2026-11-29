@@ -901,6 +901,17 @@ class AgyBridge:
             "lines": selected,
         }
 
+    @staticmethod
+    def _clear_run_lock(lock_path_str: str | None, run_id: str) -> None:
+        if not lock_path_str:
+            return
+        lock_path = Path(lock_path_str)
+        if not lock_path.exists():
+            return
+        info = _read_json(lock_path, default=None)
+        if not isinstance(info, dict) or info.get("run_id") in {None, run_id}:
+            lock_path.unlink(missing_ok=True)
+
     def cancel_run(
         self,
         session: str | None = None,
@@ -925,30 +936,56 @@ class AgyBridge:
         if not isinstance(data, dict):
             raise BridgeError(f"Run '{target_run_id}' not found")
 
-        was_running = data.get("status") == "RUNNING"
-        data["cancel_requested"] = True
-        _atomic_write_json(run_file, data)
+        def _result(
+            payload: dict[str, Any], *, killed_agy: bool = False, killed_worker: bool = False
+        ) -> dict[str, Any]:
+            return {
+                "run_id": target_run_id,
+                "session": payload.get("session"),
+                "conversation_id": payload.get("conversation_id"),
+                "status": payload.get("status"),
+                "killed_agy": killed_agy,
+                "killed_worker": killed_worker,
+            }
 
         agy_pid = data.get("agy_pid")
         worker_pid = data.get("worker_pid")
-        killed_agy = _terminate_pid_tree(agy_pid) if (was_running and agy_pid != os.getpid()) else False
-        killed_worker = _terminate_pid_tree(worker_pid) if (was_running and worker_pid != os.getpid()) else False
+        agy_alive = _is_pid_alive(agy_pid)
+        worker_alive = _is_pid_alive(worker_pid)
+        process_alive = agy_alive or worker_alive
 
-        if clear_stale_lock and data.get("lock_path"):
-            Path(data["lock_path"]).unlink(missing_ok=True)
+        if data.get("status") != "RUNNING":
+            if not process_alive and clear_stale_lock:
+                self._clear_run_lock(data.get("lock_path"), target_run_id)
+            return _result(data)
 
-        if was_running:
-            reconciled = _finalize_from_files(run_dir, data)
-        else:
-            reconciled = _finalize_from_files(run_dir, data, exit_code=data.get("exit_code"))
-        return {
-            "run_id": target_run_id,
-            "session": reconciled.get("session"),
-            "conversation_id": reconciled.get("conversation_id"),
-            "status": reconciled.get("status"),
-            "killed_agy": killed_agy,
-            "killed_worker": killed_worker,
-        }
+        # Process exited without finalizing run.json: recover status instead of forcing CANCELED.
+        if not process_alive:
+            latest = _read_json(run_file, default=data)
+            if isinstance(latest, dict) and latest.get("status") != "RUNNING":
+                reconciled = latest
+            else:
+                reconciled = _finalize_from_files(run_dir, latest if isinstance(latest, dict) else data)
+            if clear_stale_lock:
+                self._clear_run_lock(reconciled.get("lock_path"), target_run_id)
+            return _result(reconciled)
+
+        latest = _read_json(run_file, default=data)
+        if isinstance(latest, dict) and latest.get("status") != "RUNNING":
+            return _result(latest)
+
+        data = latest if isinstance(latest, dict) else data
+        data["cancel_requested"] = True
+        _atomic_write_json(run_file, data)
+
+        killed_agy = _terminate_pid_tree(agy_pid) if (agy_alive and agy_pid != os.getpid()) else False
+        killed_worker = _terminate_pid_tree(worker_pid) if (worker_alive and worker_pid != os.getpid()) else False
+
+        if clear_stale_lock:
+            self._clear_run_lock(data.get("lock_path"), target_run_id)
+
+        reconciled = _finalize_from_files(run_dir, data)
+        return _result(reconciled, killed_agy=killed_agy, killed_worker=killed_worker)
 
 
 def _summarize_step(step: dict[str, Any]) -> dict[str, Any]:
