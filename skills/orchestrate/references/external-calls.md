@@ -24,7 +24,14 @@ Antigravity `invoke_subagent` использует только модели, д
 ## Дополнительные инструменты
 
 - **Docker** (`docker agent`, Docker Model Runner, Docker AI, плагины `docker scout`/`dhi`/`compose bridge`, `docker mcp gateway`) — опциональные каналы и инструменты: альтернативные и локальные модели, задачи контейнеризации. Возможности и флаги проверяй по `--help` установленной версии.
-- **MCP-мост `bridge/`** (опционально, в каталог навыков не устанавливается): передаёт запросы внешнего LLM-клиента в одну именованную сессию `agy` и продолжает её по `conversation_id`. Владелец плана — эта сессия; внешний клиент вторую оркестрацию не запускает. Подключение, аутентификация и ограничения — в `bridge/README.md`.
+- **MCP-мост и монитор [agy_bridge.py](../scripts/agy_bridge.py) / [agy_bridge.ps1](../scripts/agy_bridge.ps1)**: связывает внешний LLM-клиент (Claude Desktop) с сессиями `agy` на ПК по проектам из `AGY_ALLOWED_WORKSPACES` (по умолчанию профиль пользователя) и базовому `ORCHESTRATE_WORKSPACE`. Запускает `agy` в отвязанной группе процессов с `--output-format stream-json`, отслеживает шаги в реальном времени и автоматически снимает устаревшие блокировки по проверке живости PID.
+  - Инструменты MCP:
+    - `agy_run(prompt, session="default", workspace?, action="raw"|"orchestrate_plan"|"orchestrate_run"|"orchestrate_resume"|"orchestrate_status", mode?, model?, effort?, new_session=False, timeout_seconds?, wait_seconds=25)` — запуск новой или продолжение существующей сессии (`--conversation <id>`).
+    - `agy_status(session?, run_id?, tail_steps=10, wait_seconds=0)` — read-only мониторинг хода (живость PID, длительность, текущий и последние шаги `stream-json`, вызовы инструментов, субагенты, токены, `orchestrate_workflow/<session>/state.md`, ответ).
+    - `agy_list_sessions(workspace?, include_runs=10)` — список сессий, активных блокировок по рабочим каталогам и последних запусков.
+    - `agy_logs(run_id?, session?, stream="events"|"stderr"|"cli"|"transcript", tail=50)` — хвост логов запуска и транскрипта `agy`.
+    - `agy_cancel(session?, run_id?, clear_stale_lock=True)` — остановка дерева процесса активного хода и освобождение блокировки.
+  - Зависимость: `python -m pip install "mcp>=2,<3"`. Подключение в `claude_desktop_config.json` (`stdio`) или отдельно через `--transport streamable-http --port 8765` (всегда на `127.0.0.1`; публикация наружу — только за аутентифицированным TLS-прокси с `MCP_PUBLIC_HOST`).
 
 ## Интерактивная сессия Planner
 

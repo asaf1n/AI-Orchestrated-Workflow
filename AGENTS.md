@@ -13,9 +13,9 @@
 
 ## Навигация
 
-- `skills/orchestrate/SKILL.md` — управление workflow; `skills/orchestrate/references/` — модели, вызовы и инструменты, параллельная работа, подключение, установка, формы.
+- `skills/orchestrate/SKILL.md` — управление workflow; `skills/orchestrate/references/` — модели, вызовы и инструменты, параллельная работа, подключение, установка, формы; `skills/orchestrate/scripts/` — снимок рабочего дерева (`snapshot.py`) и MCP-мост/монитор к `agy` (`agy_bridge.py`, `agy_bridge.ps1`).
 - `skills/planner/`, `skills/implementer/`, `skills/reviewer/` — работа ролей.
-- `bridge/` — опциональный MCP-шлюз к сессии `agy`, со своими тестами.
+- `tests/` — модульные тесты инструментов навыка.
 - `examples/` — тонкие адаптеры runtime и пример привязки проекта.
 
 ## Изменения комплекта
