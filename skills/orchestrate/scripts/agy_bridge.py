@@ -57,6 +57,19 @@ def _is_pid_alive(pid: int | None) -> bool:
             return exit_code.value == STILL_ACTIVE
         finally:
             kernel32.CloseHandle(handle)
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.is_file():
+        try:
+            raw = proc_stat.read_text(encoding="utf-8", errors="replace")
+            rparen = raw.rfind(")")
+            if rparen != -1 and raw[rparen + 1 :].lstrip().startswith("Z"):
+                try:
+                    os.waitpid(pid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+                return False
+        except OSError:
+            pass
     try:
         os.kill(pid, 0)
         return True
@@ -83,6 +96,24 @@ def _terminate_pid_tree(pid: int | None) -> bool:
             os.kill(int(pid), 15)
         except OSError:
             pass
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and _is_pid_alive(pid):
+            try:
+                waited_pid, _ = os.waitpid(int(pid), os.WNOHANG)
+                if waited_pid == int(pid):
+                    return True
+            except ChildProcessError:
+                pass
+            time.sleep(0.02)
+        if _is_pid_alive(pid):
+            try:
+                os.kill(int(pid), 9)
+            except OSError:
+                pass
+            try:
+                os.waitpid(int(pid), os.WNOHANG)
+            except ChildProcessError:
+                pass
     return not _is_pid_alive(pid)
 
 
