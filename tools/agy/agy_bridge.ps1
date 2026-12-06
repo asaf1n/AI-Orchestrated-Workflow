@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-Запускает MCP-мост и монитор Antigravity CLI (Claude Desktop -> agy) из установленного навыка orchestrate.
+Запускает отдельный MCP-мост и монитор Antigravity CLI (Claude Desktop -> agy).
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agents\skills\orchestrate\scripts\agy_bridge.ps1"
+.\agy_bridge.ps1 -Workspace "C:\projects\example"
 .EXAMPLE
-.\agy_bridge.ps1 -Workspace "C:\Users\artem\SDS Assistant" -Model gemini-4-hydrogen-high
+.\agy_bridge.ps1 -Transport streamable-http -Port 8765 -Workspace "C:\projects\example"
 .EXAMPLE
-.\agy_bridge.ps1 -Transport streamable-http -Port 8765
+.\agy_bridge.ps1 -Workspace "C:\projects\example" -AllowedWorkspaces "C:\projects"
 #>
 [CmdletBinding()]
 param(

@@ -1,6 +1,6 @@
 interface:
   display_name: "Исполнитель"
-  short_description: "Выполнение порученной задачи"
+  short_description: "Методы выполнения и проверки задач"
   default_prompt: "Используй $implementer для выполнения поручения."
 policy:
   allow_implicit_invocation: false

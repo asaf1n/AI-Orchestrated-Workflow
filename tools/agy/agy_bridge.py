@@ -1,4 +1,4 @@
-"""MCP bridge and process monitor between external LLM clients (Claude Desktop) and Antigravity CLI (agy).
+"""Отдельный MCP-мост и монитор между внешними LLM-клиентами (Claude Desktop) и Antigravity CLI (agy).
 
 Supports profile-wide workspace allowlists, detached background execution, real-time stream-json step
 monitoring, automatic stale lock recovery via PID liveness checks, and /orchestrate preset actions.

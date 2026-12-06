@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "skills" / "orchestrate" / "scripts"
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "tools" / "agy"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 

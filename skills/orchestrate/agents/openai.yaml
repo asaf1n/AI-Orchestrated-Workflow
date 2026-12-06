@@ -1,5 +1,5 @@
 interface:
   display_name: "Оркестратор"
-  short_description: "Ведёт явно запущенный план"
+  short_description: "Методы организации сложной работы"
 policy:
   allow_implicit_invocation: false
