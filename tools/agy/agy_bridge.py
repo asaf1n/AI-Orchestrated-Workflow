@@ -381,14 +381,14 @@ class AgyBridge:
             run_id = active.get("run_id", "unknown")
             pid = active.get("agy_pid") or active.get("worker_pid") or active.get("pid")
             raise BridgeError(
-                f"An orchestration turn is active in workspace '{workspace}' "
+                f"An agy turn is active in workspace '{workspace}' "
                 f"(session={session}, run_id={run_id}, pid={pid})"
             )
         lock_path = self._workspace_lock_path(workspace)
         try:
             fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError as exc:
-            raise BridgeError(f"An orchestration turn is active in workspace '{workspace}'") from exc
+            raise BridgeError(f"An agy turn is active in workspace '{workspace}'") from exc
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(payload, file, ensure_ascii=False, indent=2, sort_keys=True)
             file.flush()

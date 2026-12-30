@@ -41,7 +41,7 @@ function Resolve-BridgePython {
     $probePaths = @(
         (Join-Path $env:LOCALAPPDATA 'Python\bin\python.exe'),
         (Join-Path $env:LOCALAPPDATA 'Python\pythoncore-3.14-64\python.exe'),
-        (Join-Path $env:USERPROFILE 'AI-Orchestrated-Workflow\.venv\Scripts\python.exe'),
+        (Join-Path $env:USERPROFILE 'agentic-workflow\.venv\Scripts\python.exe'),
         (Join-Path $env:USERPROFILE 'SDS Assistant\.venv\Scripts\python.exe')
     )
     if ($DefaultWorkspace) {
