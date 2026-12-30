@@ -1,6 +1,0 @@
-interface:
-  display_name: "Планировщик"
-  short_description: "Методы планирования сложных задач"
-  default_prompt: "Используй $planner, чтобы подготовить план."
-policy:
-  allow_implicit_invocation: false

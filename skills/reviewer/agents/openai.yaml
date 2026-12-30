@@ -1,6 +1,0 @@
-interface:
-  display_name: "Ревьювер"
-  short_description: "Независимое ревью плана, инструкций или результата"
-  default_prompt: "Используй $reviewer для независимой проверки плана, инструкций или результата."
-policy:
-  allow_implicit_invocation: false

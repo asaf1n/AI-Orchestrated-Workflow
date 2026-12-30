@@ -1,7 +1,7 @@
 """Отдельный MCP-мост и монитор между внешними LLM-клиентами (Claude Desktop) и Antigravity CLI (agy).
 
 Supports profile-wide workspace allowlists, detached background execution, real-time stream-json step
-monitoring, automatic stale lock recovery via PID liveness checks, and /orchestrate preset actions.
+monitoring, and automatic stale lock recovery via PID liveness checks.
 """
 
 from __future__ import annotations
@@ -159,7 +159,6 @@ def _read_json(path: Path, default: Any = None) -> Any:
 
 
 class AgyBridge:
-    ACTIONS = {"raw", "orchestrate_plan", "orchestrate_run", "orchestrate_resume", "orchestrate_status"}
     MODES = {"plan", "accept-edits", "auto"}
     EFFORTS = {"low", "medium", "high", "xhigh", "max"}
     SESSION_RE = re.compile(r"^[\w.-]{1,80}$", re.UNICODE)
@@ -396,37 +395,6 @@ class AgyBridge:
             os.fsync(file.fileno())
         return lock_path
 
-    @classmethod
-    def _build_prompt(cls, session: str, prompt: str, action: str, continuing: bool) -> str:
-        if action not in cls.ACTIONS:
-            raise BridgeError(f"action must be one of: {', '.join(sorted(cls.ACTIONS))}")
-        if action == "raw":
-            return prompt
-        if continuing:
-            if action == "orchestrate_plan":
-                return f"Корректировка текущей сессии плана {session}. Не запускай отдельную оркестрацию. {prompt}"
-            if action == "orchestrate_run":
-                return (
-                    f"Корректировка текущей сессии плана {session}. "
-                    f"Не запускай отдельную оркестрацию. Запусти утверждённый план {session}. {prompt}"
-                )
-            if action == "orchestrate_resume":
-                return (
-                    f"Корректировка текущей сессии плана {session}. "
-                    f"Не запускай отдельную оркестрацию. Продолжи запущенный план {session}. Сверь состояние и процессы. {prompt}"
-                )
-            return (
-                f"Корректировка текущей сессии плана {session}. "
-                f"Не запускай отдельную оркестрацию. Доложи подтверждённое состояние плана {session}. Исполнение не запускай. {prompt}"
-            )
-        prompts = {
-            "orchestrate_plan": f"/orchestrate Создай план {session}. Цель: {prompt}. Исполнение не запускай.",
-            "orchestrate_run": f"/orchestrate Запусти утверждённый план {session}. {prompt}",
-            "orchestrate_resume": f"/orchestrate Продолжи запущенный план {session}. Сверь состояние и процессы. {prompt}",
-            "orchestrate_status": f"/orchestrate Доложи подтверждённое состояние плана {session}. Исполнение не запускай. {prompt}",
-        }
-        return prompts[action]
-
     def _build_argv(
         self,
         full_prompt: str,
@@ -463,7 +431,6 @@ class AgyBridge:
         prompt: str,
         session: str = "default",
         workspace: str | Path | None = None,
-        action: str = "raw",
         mode: str | None = None,
         model: str | None = None,
         effort: str | None = None,
@@ -473,8 +440,6 @@ class AgyBridge:
     ) -> dict[str, Any]:
         session = self._validate_session(session)
         prompt = self._validate_text(prompt, "prompt")
-        if action not in self.ACTIONS:
-            raise BridgeError(f"action must be one of: {', '.join(sorted(self.ACTIONS))}")
         explicit_model = self._validate_model(model)
         effective_mode = self._validate_mode(mode) if mode is not None else self.default_mode
         effective_effort = self._validate_effort(effort) if effort is not None else self.default_effort
@@ -508,14 +473,13 @@ class AgyBridge:
 
         # Only pass default_model on initial session turn unless caller explicitly overrides model.
         effective_model = explicit_model if explicit_model is not None else (None if conversation_id else self.default_model)
-        full_prompt = self._build_prompt(session, prompt, action, continuing=bool(conversation_id))
 
         run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
         run_dir = self._run_dir(run_id)
         run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         cli_log_path = run_dir / "cli.log"
         argv = self._build_argv(
-            full_prompt=full_prompt,
+            full_prompt=prompt,
             conversation_id=conversation_id,
             model=effective_model,
             mode=effective_mode,
@@ -542,7 +506,6 @@ class AgyBridge:
             "workspace": str(resolved_ws),
             "state_dir": str(self.state_dir),
             "lock_path": str(lock_path),
-            "action": action,
             "prompt_preview": prompt[:500],
             "argv": argv,
             "conversation_id": conversation_id,
@@ -714,7 +677,6 @@ class AgyBridge:
             "response": entry.get("response", ""),
             "truncated": entry.get("truncated", False),
             "diagnostic": entry.get("diagnostic", ""),
-            "workflow_state": self._read_workflow_state(ws, target_session),
         }
 
     def _format_run_status(self, run_data: dict[str, Any], tail_steps: int = 10) -> dict[str, Any]:
@@ -738,7 +700,6 @@ class AgyBridge:
             "run_id": run_data.get("run_id"),
             "conversation_id": run_data.get("conversation_id"),
             "workspace": str(ws),
-            "action": run_data.get("action", "raw"),
             "model": run_data.get("model"),
             "mode": run_data.get("mode"),
             "effort": run_data.get("effort"),
@@ -758,18 +719,7 @@ class AgyBridge:
             "truncated": run_data.get("truncated", False),
             "exit_code": run_data.get("exit_code"),
             "diagnostic": run_data.get("diagnostic", ""),
-            "workflow_state": self._read_workflow_state(ws, session),
         }
-
-    @staticmethod
-    def _read_workflow_state(workspace: Path, session: str) -> str | None:
-        state_file = workspace / "orchestrate_workflow" / session / "state.md"
-        if not state_file.is_file():
-            return None
-        try:
-            return state_file.read_text(encoding="utf-8", errors="replace")[:4000]
-        except OSError:
-            return None
 
     def list_sessions(self, workspace: str | Path | None = None, include_runs: int = 10) -> dict[str, Any]:
         self._clean_legacy_lock()
@@ -1336,7 +1286,6 @@ def build_server(gateway: AgyBridge | None = None):
         prompt: str,
         session: str = "default",
         workspace: str | None = None,
-        action: str = "raw",
         mode: str | None = None,
         model: str | None = None,
         effort: str | None = None,
@@ -1347,7 +1296,6 @@ def build_server(gateway: AgyBridge | None = None):
         """Start or continue an Antigravity CLI (agy) session with real-time stream-json monitoring.
 
         session: Logical session or plan name (continues existing conversation_id unless new_session=True).
-        action: raw (default), orchestrate_plan, orchestrate_run, orchestrate_resume, or orchestrate_status.
         workspace: Absolute path or folder name inside allowed workspace roots.
         mode: plan, accept-edits, or auto.
         model: Optional agy model slug.
@@ -1359,7 +1307,6 @@ def build_server(gateway: AgyBridge | None = None):
             prompt=prompt,
             session=session,
             workspace=workspace,
-            action=action,
             mode=mode,
             model=model,
             effort=effort,

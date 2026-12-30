@@ -122,7 +122,6 @@ class BridgeTests(unittest.TestCase):
         first = self.bridge.run_task(
             prompt="Сформировать план",
             session="Сборка",
-            action="orchestrate_plan",
             mode="plan",
             effort="high",
         )
@@ -132,7 +131,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(first["recent_steps"][0]["tool_name"], "run_command")
 
         argv1 = popen_mock.call_args.args[0]
-        self.assertIn("/orchestrate Создай план Сборка", argv1[2])
+        self.assertEqual(argv1[2], "Сформировать план")
         self.assertIn("stream-json", argv1)
         self.assertIn("--mode", argv1)
         self.assertEqual(argv1[argv1.index("--mode") + 1], "plan")
@@ -145,7 +144,6 @@ class BridgeTests(unittest.TestCase):
             prompt="Проверь отчёт",
             session="Сборка",
             workspace="project_b",
-            action="raw",
             model="gemini-4-argon-high",
         )
         self.assertEqual(second["status"], "SUCCESS")
@@ -164,7 +162,6 @@ class BridgeTests(unittest.TestCase):
             {"prompt": "ok", "session": "../escape"},
             {"prompt": "ok", "session": "a/b"},
             {"prompt": "", "session": "valid"},
-            {"prompt": "ok", "session": "valid", "action": "unknown_action"},
             {"prompt": "ok", "session": "valid", "mode": "skip-all"},
             {"prompt": "ok", "session": "valid", "effort": "ultra"},
             {"prompt": "ok", "session": "valid", "model": "--dangerously-skip-permissions"},
